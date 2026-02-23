@@ -1,0 +1,31 @@
+# Binaries
+cpa-auth-tool
+*.exe
+
+# Auth files (contain sensitive tokens)
+codex_*.json
+banned_*.json
+*.sbs.json
+
+# Sensitive archives
+*.7z
+
+# Logs
+logs/
+*.log
+
+# Config with real credentials
+config.json
+!config.example.json
+
+# Sample files with real tokens
+resp_sample.json
+sample_api.sh
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store

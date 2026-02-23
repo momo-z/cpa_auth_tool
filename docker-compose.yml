@@ -1,0 +1,15 @@
+services:
+  cpa-auth-tool:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.json:/etc/cpa-auth-tool/config.json
+      - /path/to/auth:/data/auth
+      - /path/to/backup:/data/backup
+      - ./logs:/data/logs
+    environment:
+      # Optional: set to enable BasicAuth for web UI and API
+      # - AUTH_USER=admin
+      # - AUTH_PASS=changeme
+    restart: unless-stopped

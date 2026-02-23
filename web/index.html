@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CPA Auth Tool</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f5f5; color: #333; padding: 20px; max-width: 960px; margin: 0 auto; }
+h1 { margin-bottom: 20px; font-size: 1.5em; }
+h2 { margin-bottom: 10px; font-size: 1.1em; color: #555; }
+.card { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+.form-row { display: flex; gap: 12px; margin-bottom: 8px; align-items: center; }
+.form-row label { min-width: 160px; font-size: 0.9em; color: #666; }
+.form-row input { flex: 1; padding: 6px 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9em; }
+.form-row input[type="checkbox"] { flex: none; width: 18px; height: 18px; }
+button { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9em; }
+.btn-primary { background: #4a90d9; color: #fff; }
+.btn-primary:hover { background: #357abd; }
+.btn-danger { background: #e74c3c; color: #fff; }
+.btn-danger:hover { background: #c0392b; }
+.btn-secondary { background: #95a5a6; color: #fff; }
+.btn-secondary:hover { background: #7f8c8d; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+.status-bar { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; }
+.badge { padding: 4px 10px; border-radius: 12px; font-size: 0.85em; font-weight: 500; }
+.badge-ok { background: #d4edda; color: #155724; }
+.badge-warn { background: #fff3cd; color: #856404; }
+.badge-run { background: #cce5ff; color: #004085; }
+table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; }
+th { background: #f8f9fa; color: #666; font-weight: 600; }
+.action-kept { color: #28a745; }
+.action-rotated { color: #fd7e14; }
+.action-banned { color: #dc3545; }
+.action-added { color: #007bff; }
+.action-error { color: #6c757d; }
+.msg { padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 0.9em; display: none; }
+.msg-ok { background: #d4edda; color: #155724; display: block; }
+.msg-err { background: #f8d7da; color: #721c24; display: block; }
+</style>
+</head>
+<body>
+
+<h1>Codex Auth Manager</h1>
+
+<div id="msg" class="msg"></div>
+
+<!-- Status -->
+<div class="card">
+  <h2>Status</h2>
+  <div class="status-bar">
+    <span>Files: <strong id="st-count">-</strong> / <strong id="st-target">-</strong></span>
+    <span id="st-badge" class="badge badge-ok">OK</span>
+    <span id="st-schedule" style="font-size:0.85em;color:#888"></span>
+    <button class="btn-primary" id="btn-trigger" onclick="triggerRotation()">Run Rotation</button>
+    <button class="btn-secondary" onclick="refreshAll()">Refresh</button>
+  </div>
+</div>
+
+<!-- Config -->
+<div class="card">
+  <h2>Configuration</h2>
+  <div class="form-row"><label>Auth Directory</label><input id="cfg-auth_dir"></div>
+  <div class="form-row"><label>Backup Directory</label><input id="cfg-backup_dir"></div>
+  <div class="form-row"><label>Proxy URL</label><input id="cfg-proxy_url"></div>
+  <div class="form-row"><label>Proxy Token</label><input id="cfg-proxy_token" type="password"></div>
+  <div class="form-row"><label>Threshold (>N% rotate)</label><input id="cfg-used_percent_threshold" type="number" min="0" max="100"></div>
+  <div class="form-row"><label>Target Auth Count</label><input id="cfg-target_auth_count" type="number" min="1"></div>
+  <div class="form-row"><label>Cron Schedule</label><input id="cfg-schedule_cron" placeholder="0 * * * *"></div>
+  <div class="form-row"><label>Schedule Enabled</label><input id="cfg-schedule_enabled" type="checkbox"></div>
+  <div class="form-row"><label>Port</label><input id="cfg-port" type="number"></div>
+  <div style="margin-top:10px"><button class="btn-primary" onclick="saveConfig()">Save</button></div>
+</div>
+
+<!-- Logs -->
+<div class="card">
+  <h2>Rotation Logs</h2>
+  <table>
+    <thead><tr><th>Time</th><th>Trigger</th><th>Remaining</th><th>Replaced</th><th>Banned</th><th>Details</th></tr></thead>
+    <tbody id="log-body"></tbody>
+  </table>
+</div>
+
+<script>
+const API = '';
+
+function showMsg(text, ok) {
+  const el = document.getElementById('msg');
+  el.textContent = text;
+  el.className = 'msg ' + (ok ? 'msg-ok' : 'msg-err');
+  setTimeout(() => { el.className = 'msg'; }, 3000);
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch(API + '/api/config');
+    const cfg = await r.json();
+    document.getElementById('cfg-auth_dir').value = cfg.auth_dir;
+    document.getElementById('cfg-backup_dir').value = cfg.backup_dir;
+    document.getElementById('cfg-proxy_url').value = cfg.proxy_url;
+    document.getElementById('cfg-proxy_token').value = cfg.proxy_token;
+    document.getElementById('cfg-used_percent_threshold').value = cfg.used_percent_threshold;
+    document.getElementById('cfg-target_auth_count').value = cfg.target_auth_count;
+    document.getElementById('cfg-schedule_cron').value = cfg.schedule_cron;
+    document.getElementById('cfg-schedule_enabled').checked = cfg.schedule_enabled;
+    document.getElementById('cfg-port').value = cfg.port;
+  } catch (e) { showMsg('Failed to load config: ' + e, false); }
+}
+
+async function saveConfig() {
+  const cfg = {
+    auth_dir: document.getElementById('cfg-auth_dir').value,
+    backup_dir: document.getElementById('cfg-backup_dir').value,
+    proxy_url: document.getElementById('cfg-proxy_url').value,
+    proxy_token: document.getElementById('cfg-proxy_token').value,
+    used_percent_threshold: parseInt(document.getElementById('cfg-used_percent_threshold').value),
+    target_auth_count: parseInt(document.getElementById('cfg-target_auth_count').value),
+    schedule_cron: document.getElementById('cfg-schedule_cron').value,
+    schedule_enabled: document.getElementById('cfg-schedule_enabled').checked,
+    port: parseInt(document.getElementById('cfg-port').value)
+  };
+  try {
+    const r = await fetch(API + '/api/config', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cfg) });
+    const d = await r.json();
+    if (r.ok) showMsg('Config saved', true);
+    else showMsg(d.error || 'Save failed', false);
+  } catch (e) { showMsg('Save failed: ' + e, false); }
+}
+
+async function loadStatus() {
+  try {
+    const r = await fetch(API + '/api/status');
+    const s = await r.json();
+    document.getElementById('st-count').textContent = s.count || 0;
+    document.getElementById('st-target').textContent = s.target || '-';
+    const badge = document.getElementById('st-badge');
+    if (s.running) { badge.textContent = 'Running'; badge.className = 'badge badge-run'; }
+    else if ((s.count || 0) < (s.target || 0)) { badge.textContent = 'Low'; badge.className = 'badge badge-warn'; }
+    else { badge.textContent = 'OK'; badge.className = 'badge badge-ok'; }
+    const sch = s.schedule_enabled ? ('Cron: ' + s.schedule_cron) : 'Schedule disabled';
+    document.getElementById('st-schedule').textContent = sch;
+    document.getElementById('btn-trigger').disabled = s.running;
+  } catch (e) {}
+}
+
+async function loadLogs() {
+  try {
+    const r = await fetch(API + '/api/logs');
+    const logs = await r.json();
+    const tbody = document.getElementById('log-body');
+    tbody.innerHTML = '';
+    if (!logs || logs.length === 0) { tbody.innerHTML = '<tr><td colspan="6" style="color:#999;text-align:center">No logs yet</td></tr>'; return; }
+    for (const log of logs) {
+      const tr = document.createElement('tr');
+      const cells = [log.timestamp, log.trigger, log.remaining, log.replaced, log.banned];
+      cells.forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      const detailTd = document.createElement('td');
+      detailTd.style.fontSize = '0.8em';
+      (log.results || []).forEach((r, i) => {
+        if (i > 0) detailTd.appendChild(document.createTextNode(', '));
+        const span = document.createElement('span');
+        span.className = 'action-' + r.action;
+        span.textContent = r.filename + '(' + r.action + ' ' + r.used_percent + '%)';
+        detailTd.appendChild(span);
+      });
+      tr.appendChild(detailTd);
+      tbody.appendChild(tr);
+    }
+  } catch (e) {}
+}
+
+async function triggerRotation() {
+  try {
+    document.getElementById('btn-trigger').disabled = true;
+    const r = await fetch(API + '/api/trigger', { method: 'POST' });
+    const d = await r.json();
+    if (r.ok) { showMsg('Rotation triggered', true); setTimeout(refreshAll, 3000); }
+    else showMsg(d.error || 'Trigger failed', false);
+  } catch (e) { showMsg('Trigger failed: ' + e, false); }
+}
+
+function refreshAll() { loadStatus(); loadLogs(); }
+
+// Init
+loadConfig();
+refreshAll();
+</script>
+</body>
+</html>
