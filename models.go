@@ -29,7 +29,8 @@ type ProxyResponse struct {
 type UsageResponse struct {
 	RateLimit struct {
 		PrimaryWindow struct {
-			UsedPercent int `json:"used_percent"`
+			UsedPercent int   `json:"used_percent"`
+			ResetAt     int64 `json:"reset_at"`
 		} `json:"primary_window"`
 	} `json:"rate_limit"`
 }
@@ -38,6 +39,7 @@ type UsageResponse struct {
 type CheckResult struct {
 	StatusCode  int
 	UsedPercent int
+	ResetAt     int64
 	Err         error
 }
 
@@ -54,7 +56,7 @@ type RotationLog struct {
 // FileResult records the action taken on a single file.
 type FileResult struct {
 	Filename    string `json:"filename"`
-	Action      string `json:"action"` // "kept" | "rotated" | "banned" | "added"
+	Action      string `json:"action"` // "kept" | "rotated" | "banned" | "added" | "skipped"
 	UsedPercent int    `json:"used_percent"`
 	StatusCode  int    `json:"status_code"`
 }

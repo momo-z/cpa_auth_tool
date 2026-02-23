@@ -17,8 +17,6 @@ h2 { margin-bottom: 10px; font-size: 1.1em; color: #555; }
 button { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9em; }
 .btn-primary { background: #4a90d9; color: #fff; }
 .btn-primary:hover { background: #357abd; }
-.btn-danger { background: #e74c3c; color: #fff; }
-.btn-danger:hover { background: #c0392b; }
 .btn-secondary { background: #95a5a6; color: #fff; }
 .btn-secondary:hover { background: #7f8c8d; }
 button:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -30,14 +28,25 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
 table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
 th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; }
 th { background: #f8f9fa; color: #666; font-weight: 600; }
-.action-kept { color: #28a745; }
-.action-rotated { color: #fd7e14; }
-.action-banned { color: #dc3545; }
-.action-added { color: #007bff; }
-.action-error { color: #6c757d; }
 .msg { padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 0.9em; display: none; }
 .msg-ok { background: #d4edda; color: #155724; display: block; }
 .msg-err { background: #f8d7da; color: #721c24; display: block; }
+.bar-chart { display: flex; height: 18px; border-radius: 3px; overflow: hidden; min-width: 120px; }
+.bar-chart div { height: 100%; transition: width 0.3s; }
+.bar-kept { background: #28a745; }
+.bar-rotated { background: #fd7e14; }
+.bar-banned { background: #dc3545; }
+.bar-added { background: #007bff; }
+.bar-skipped { background: #adb5bd; }
+.bar-error { background: #6c757d; }
+.legend { display: flex; gap: 10px; margin-top: 8px; font-size: 0.75em; color: #666; flex-wrap: wrap; }
+.legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 3px; vertical-align: middle; }
+.legend .l-kept::before { background: #28a745; }
+.legend .l-rotated::before { background: #fd7e14; }
+.legend .l-banned::before { background: #dc3545; }
+.legend .l-added::before { background: #007bff; }
+.legend .l-skipped::before { background: #adb5bd; }
+.legend .l-error::before { background: #6c757d; }
 </style>
 </head>
 <body>
@@ -76,8 +85,16 @@ th { background: #f8f9fa; color: #666; font-weight: 600; }
 <!-- Logs -->
 <div class="card">
   <h2>Rotation Logs</h2>
-  <table>
-    <thead><tr><th>Time</th><th>Trigger</th><th>Remaining</th><th>Replaced</th><th>Banned</th><th>Details</th></tr></thead>
+  <div class="legend">
+    <span class="l-kept">Kept</span>
+    <span class="l-rotated">Rotated</span>
+    <span class="l-banned">Banned</span>
+    <span class="l-added">Added</span>
+    <span class="l-skipped">Skipped</span>
+    <span class="l-error">Error</span>
+  </div>
+  <table style="margin-top:8px">
+    <thead><tr><th>Time</th><th>Trigger</th><th>Remain</th><th>Replace</th><th>Ban</th><th style="min-width:140px">Distribution</th></tr></thead>
     <tbody id="log-body"></tbody>
   </table>
 </div>
@@ -144,6 +161,25 @@ async function loadStatus() {
   } catch (e) {}
 }
 
+function buildBar(results) {
+  const counts = { kept: 0, rotated: 0, banned: 0, added: 0, skipped: 0, error: 0 };
+  (results || []).forEach(r => { counts[r.action] = (counts[r.action] || 0) + 1; });
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (total === 0) return document.createTextNode('-');
+
+  const bar = document.createElement('div');
+  bar.className = 'bar-chart';
+  bar.title = Object.entries(counts).filter(([,v]) => v > 0).map(([k,v]) => k + ': ' + v).join(', ');
+  for (const [action, count] of Object.entries(counts)) {
+    if (count === 0) continue;
+    const seg = document.createElement('div');
+    seg.className = 'bar-' + action;
+    seg.style.width = (count / total * 100) + '%';
+    bar.appendChild(seg);
+  }
+  return bar;
+}
+
 async function loadLogs() {
   try {
     const r = await fetch(API + '/api/logs');
@@ -155,16 +191,9 @@ async function loadLogs() {
       const tr = document.createElement('tr');
       const cells = [log.timestamp, log.trigger, log.remaining, log.replaced, log.banned];
       cells.forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
-      const detailTd = document.createElement('td');
-      detailTd.style.fontSize = '0.8em';
-      (log.results || []).forEach((r, i) => {
-        if (i > 0) detailTd.appendChild(document.createTextNode(', '));
-        const span = document.createElement('span');
-        span.className = 'action-' + r.action;
-        span.textContent = r.filename + '(' + r.action + ' ' + r.used_percent + '%)';
-        detailTd.appendChild(span);
-      });
-      tr.appendChild(detailTd);
+      const barTd = document.createElement('td');
+      barTd.appendChild(buildBar(log.results));
+      tr.appendChild(barTd);
       tbody.appendChild(tr);
     }
   } catch (e) {}
@@ -182,7 +211,6 @@ async function triggerRotation() {
 
 function refreshAll() { loadStatus(); loadLogs(); }
 
-// Init
 loadConfig();
 refreshAll();
 </script>

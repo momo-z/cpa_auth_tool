@@ -8,12 +8,39 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+var resetAtRe = regexp.MustCompile(`_resetAt\d+`)
+
+// stripResetAt removes any _resetAt{timestamp} suffix from a filename.
+func stripResetAt(name string) string {
+	return resetAtRe.ReplaceAllString(name, "")
+}
+
+// addResetAt strips old suffix then adds _resetAt{ts} before .json extension.
+func addResetAt(name string, resetAt int64) string {
+	stripped := stripResetAt(name)
+	ext := filepath.Ext(stripped)
+	base := strings.TrimSuffix(stripped, ext)
+	return fmt.Sprintf("%s_resetAt%d%s", base, resetAt, ext)
+}
+
+// parseResetAt extracts the unix timestamp from _resetAt{ts} in a filename. Returns 0 if absent.
+func parseResetAt(name string) int64 {
+	m := regexp.MustCompile(`_resetAt(\d+)`).FindStringSubmatch(name)
+	if len(m) < 2 {
+		return 0
+	}
+	ts, _ := strconv.ParseInt(m[1], 10, 64)
+	return ts
+}
 
 // Manager handles the auth file rotation logic.
 type Manager struct {
@@ -36,6 +63,7 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 
 	cfg := m.cfgMgr.Get()
 	checker := NewChecker(cfg.ProxyURL, cfg.ProxyToken)
+	now := time.Now().Unix()
 
 	log.Printf("[rotation] === start (%s) === auth_dir=%s backup_dir=%s threshold=%d target=%d",
 		trigger, cfg.AuthDir, cfg.BackupDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount)
@@ -45,7 +73,6 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 		Trigger:   trigger,
 	}
 
-	// Ensure directories exist
 	if err := os.MkdirAll(cfg.AuthDir, 0750); err != nil {
 		return nil, fmt.Errorf("create auth dir: %w", err)
 	}
@@ -53,22 +80,18 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 		return nil, fmt.Errorf("create backup dir: %w", err)
 	}
 
-	// Step 1: Create temp directory
 	tmpDir := filepath.Join(cfg.AuthDir, ".tmp_rotation")
 	if err := os.MkdirAll(tmpDir, 0750); err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.Remove(tmpDir)
 
-	// Step 2: Get file name list (directory entries only, no content read)
 	entries, err := os.ReadDir(cfg.AuthDir)
 	if err != nil {
 		return nil, fmt.Errorf("read auth dir: %w", err)
 	}
 
 	remaining := 0
-
-	// Count matching files first
 	codexCount := 0
 	for _, e := range entries {
 		n := e.Name()
@@ -78,10 +101,6 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 	}
 	log.Printf("[rotation] found %d codex*.json files in auth_dir (total entries: %d)", codexCount, len(entries))
 
-	if codexCount == 0 {
-		log.Println("[rotation] no codex*.json files found, skipping to replenish phase")
-	}
-
 	// Step 3: Process files one by one
 	for _, entry := range entries {
 		name := entry.Name()
@@ -90,20 +109,38 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 		}
 
 		filePath := filepath.Join(cfg.AuthDir, name)
-		result := checker.CheckFile(filePath)
+		fr := FileResult{Filename: name}
 
-		fr := FileResult{
-			Filename:    name,
-			UsedPercent: result.UsedPercent,
-			StatusCode:  result.StatusCode,
+		// Check filename for _resetAt cache: if reset time is in the future, skip API call
+		cachedResetAt := parseResetAt(name)
+		if cachedResetAt > 0 && now < cachedResetAt {
+			log.Printf("[rotation] skipped %s (cached reset_at %s, %ds remaining)",
+				name, time.Unix(cachedResetAt, 0).Format(time.RFC3339), cachedResetAt-now)
+			dst := filepath.Join(tmpDir, name)
+			if err := moveFile(filePath, dst); err != nil {
+				log.Printf("[rotation] failed to move skipped %s to temp: %v", name, err)
+				fr.Action = "error"
+				remaining++
+			} else {
+				fr.Action = "skipped"
+			}
+			rotLog.Results = append(rotLog.Results, fr)
+			continue
 		}
+
+		// Call API
+		result := checker.CheckFile(filePath)
+		fr.UsedPercent = result.UsedPercent
+		fr.StatusCode = result.StatusCode
 
 		if result.Err != nil {
 			log.Printf("[rotation] error checking %s: %v", name, result.Err)
 			fr.Action = "error"
 			remaining++
 		} else if result.StatusCode == 401 || result.StatusCode == 403 || result.StatusCode == 423 {
-			bannedName := "banned_" + name
+			// Banned: strip resetAt suffix, add banned_ prefix, move to backup
+			cleanName := stripResetAt(name)
+			bannedName := "banned_" + cleanName
 			dst := uniquePath(filepath.Join(cfg.BackupDir, bannedName))
 			if err := moveFile(filePath, dst); err != nil {
 				log.Printf("[rotation] failed to move banned file %s: %v", name, err)
@@ -115,17 +152,35 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 				rotLog.Banned++
 			}
 		} else if result.UsedPercent > cfg.UsedPercentThreshold {
-			dst := filepath.Join(tmpDir, name)
+			// Over threshold: rename with _resetAt suffix and move to temp
+			dstName := name
+			if result.ResetAt > 0 {
+				dstName = addResetAt(name, result.ResetAt)
+			}
+			dst := filepath.Join(tmpDir, dstName)
 			if err := moveFile(filePath, dst); err != nil {
 				log.Printf("[rotation] failed to move %s to temp: %v", name, err)
 				fr.Action = "error"
 				remaining++
 			} else {
-				log.Printf("[rotation] rotated %s (used %d%%)", name, result.UsedPercent)
+				log.Printf("[rotation] rotated %s (used %d%%, reset_at %d) -> %s",
+					name, result.UsedPercent, result.ResetAt, dstName)
 				fr.Action = "rotated"
 			}
 		} else {
-			log.Printf("[rotation] kept %s (used %d%%)", name, result.UsedPercent)
+			// Under threshold: strip _resetAt suffix if present (it has recovered)
+			cleanName := stripResetAt(name)
+			if cleanName != name {
+				newPath := filepath.Join(cfg.AuthDir, cleanName)
+				if err := os.Rename(filePath, newPath); err != nil {
+					log.Printf("[rotation] failed to strip resetAt from %s: %v", name, err)
+				} else {
+					log.Printf("[rotation] kept %s (used %d%%, stripped suffix -> %s)", name, result.UsedPercent, cleanName)
+				}
+				fr.Filename = cleanName
+			} else {
+				log.Printf("[rotation] kept %s (used %d%%)", name, result.UsedPercent)
+			}
 			fr.Action = "kept"
 			remaining++
 		}
@@ -154,6 +209,14 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 					continue
 				}
 
+				// Skip files still in cooldown
+				cachedResetAt := parseResetAt(name)
+				if cachedResetAt > 0 && now < cachedResetAt {
+					log.Printf("[rotation] backup %s still cooling down (reset_at %s)", name,
+						time.Unix(cachedResetAt, 0).Format(time.RFC3339))
+					continue
+				}
+
 				filePath := filepath.Join(cfg.BackupDir, name)
 				result := checker.CheckFile(filePath)
 
@@ -162,7 +225,8 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 					continue
 				}
 				if result.StatusCode == 401 || result.StatusCode == 403 || result.StatusCode == 423 {
-					bannedName := "banned_" + name
+					cleanName := stripResetAt(name)
+					bannedName := "banned_" + cleanName
 					dst := uniquePath(filepath.Join(cfg.BackupDir, bannedName))
 					if err := moveFile(filePath, dst); err != nil {
 						log.Printf("[rotation] failed to ban backup %s: %v", name, err)
@@ -171,14 +235,16 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 				}
 
 				if result.UsedPercent < cfg.UsedPercentThreshold {
-					dst := filepath.Join(cfg.AuthDir, name)
+					// Strip _resetAt suffix when promoting to auth
+					cleanName := stripResetAt(name)
+					dst := filepath.Join(cfg.AuthDir, cleanName)
 					if err := moveFile(filePath, dst); err != nil {
 						log.Printf("[rotation] failed to move backup %s to auth: %v", name, err)
 						continue
 					}
-					log.Printf("[rotation] added %s from backup (used %d%%)", name, result.UsedPercent)
+					log.Printf("[rotation] added %s from backup (used %d%%) -> %s", name, result.UsedPercent, cleanName)
 					rotLog.Results = append(rotLog.Results, FileResult{
-						Filename:    name,
+						Filename:    cleanName,
 						Action:      "added",
 						UsedPercent: result.UsedPercent,
 						StatusCode:  result.StatusCode,
@@ -186,6 +252,12 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 					added++
 					remaining++
 					rotLog.Replaced++
+				} else if result.ResetAt > 0 {
+					// Over threshold in backup: update _resetAt suffix
+					newName := addResetAt(name, result.ResetAt)
+					if newName != name {
+						os.Rename(filePath, filepath.Join(cfg.BackupDir, newName))
+					}
 				}
 			}
 		}
@@ -203,7 +275,6 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 
 	rotLog.Remaining = remaining
 
-	// Step 6: Save log
 	m.saveLog(rotLog)
 
 	log.Printf("[rotation] === done === remaining=%d banned=%d replaced=%d results=%d",
@@ -244,7 +315,6 @@ func (m *Manager) saveLog(entry *RotationLog) {
 		return
 	}
 
-	// Atomic write: write to tmp then rename
 	tmpFile := logFile + ".tmp"
 	if err := os.WriteFile(tmpFile, out, 0640); err != nil {
 		log.Printf("[log] failed to write tmp log: %v", err)
@@ -315,7 +385,6 @@ func moveFile(src, dst string) error {
 		return nil
 	}
 
-	// Only fallback to copy on cross-device error
 	var linkErr *os.LinkError
 	if errors.As(err, &linkErr) {
 		if errors.Is(linkErr.Err, syscall.EXDEV) {

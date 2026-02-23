@@ -109,5 +109,6 @@ func (c *Checker) checkUsage(accessToken, accountID string) CheckResult {
 	return CheckResult{
 		StatusCode:  proxyResp.StatusCode,
 		UsedPercent: usage.RateLimit.PrimaryWindow.UsedPercent,
+		ResetAt:     usage.RateLimit.PrimaryWindow.ResetAt,
 	}
 }
