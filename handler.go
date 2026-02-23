@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 
@@ -116,7 +117,14 @@ func (h *Handler) UpdateConfig(c *gin.Context) {
 
 func (h *Handler) TriggerRotation(c *gin.Context) {
 	go func() {
-		_, _ = h.manager.RunRotation("manual")
+		log.Println("[trigger] manual rotation starting")
+		result, err := h.manager.RunRotation("manual")
+		if err != nil {
+			log.Printf("[trigger] manual rotation failed: %v", err)
+			return
+		}
+		log.Printf("[trigger] manual rotation done: remaining=%d banned=%d replaced=%d",
+			result.Remaining, result.Banned, result.Replaced)
 	}()
 	c.JSON(http.StatusAccepted, gin.H{"message": "rotation triggered"})
 }

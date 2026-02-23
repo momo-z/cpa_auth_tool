@@ -1,9 +1,11 @@
 # Binaries
 cpa-auth-tool
 *.exe
+.spec-workflow
+AGENTS.MD
 
 # Auth files (contain sensitive tokens)
-codex_*.json
+codex*.json
 banned_*.json
 *.sbs.json
 

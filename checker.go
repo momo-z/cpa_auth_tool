@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -27,6 +28,7 @@ func NewChecker(proxyURL, proxyToken string) *Checker {
 
 // CheckFile reads an auth file and queries its usage via the proxy API.
 func (c *Checker) CheckFile(filePath string) CheckResult {
+	log.Printf("[checker] checking file: %s", filePath)
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return CheckResult{Err: fmt.Errorf("read auth file: %w", err)}
@@ -67,9 +69,10 @@ func (c *Checker) checkUsage(accessToken, accountID string) CheckResult {
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return CheckResult{Err: fmt.Errorf("proxy request: %w", err)}
+		return CheckResult{Err: fmt.Errorf("proxy request to %s: %w", c.proxyURL, err)}
 	}
 	defer resp.Body.Close()
+	log.Printf("[checker] proxy HTTP status: %d", resp.StatusCode)
 
 	respData, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -78,8 +81,9 @@ func (c *Checker) checkUsage(accessToken, accountID string) CheckResult {
 
 	var proxyResp ProxyResponse
 	if err := json.Unmarshal(respData, &proxyResp); err != nil {
-		return CheckResult{Err: fmt.Errorf("parse proxy response: %w", err)}
+		return CheckResult{Err: fmt.Errorf("parse proxy response: %w (raw: %.200s)", err, string(respData))}
 	}
+	log.Printf("[checker] upstream status_code=%d body_len=%d", proxyResp.StatusCode, len(proxyResp.Body))
 
 	// Check for banned status codes
 	if proxyResp.StatusCode == 401 || proxyResp.StatusCode == 403 || proxyResp.StatusCode == 423 {

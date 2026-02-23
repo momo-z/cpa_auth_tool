@@ -37,6 +37,9 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 	cfg := m.cfgMgr.Get()
 	checker := NewChecker(cfg.ProxyURL, cfg.ProxyToken)
 
+	log.Printf("[rotation] === start (%s) === auth_dir=%s backup_dir=%s threshold=%d target=%d",
+		trigger, cfg.AuthDir, cfg.BackupDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount)
+
 	rotLog := &RotationLog{
 		Timestamp: time.Now().Format(time.RFC3339),
 		Trigger:   trigger,
@@ -65,10 +68,24 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 
 	remaining := 0
 
+	// Count matching files first
+	codexCount := 0
+	for _, e := range entries {
+		n := e.Name()
+		if !e.IsDir() && strings.HasPrefix(n, "codex") && strings.HasSuffix(n, ".json") {
+			codexCount++
+		}
+	}
+	log.Printf("[rotation] found %d codex*.json files in auth_dir (total entries: %d)", codexCount, len(entries))
+
+	if codexCount == 0 {
+		log.Println("[rotation] no codex*.json files found, skipping to replenish phase")
+	}
+
 	// Step 3: Process files one by one
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "codex_") || !strings.HasSuffix(name, ".json") {
+		if entry.IsDir() || !strings.HasPrefix(name, "codex") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
 
@@ -118,6 +135,7 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 
 	// Step 4: Replenish from backup
 	deficit := cfg.TargetAuthCount - remaining
+	log.Printf("[rotation] phase 2: remaining=%d deficit=%d", remaining, deficit)
 	if deficit > 0 {
 		backupEntries, err := os.ReadDir(cfg.BackupDir)
 		if err != nil {
@@ -129,7 +147,7 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 					break
 				}
 				name := entry.Name()
-				if entry.IsDir() || !strings.HasPrefix(name, "codex_") || !strings.HasSuffix(name, ".json") {
+				if entry.IsDir() || !strings.HasPrefix(name, "codex") || !strings.HasSuffix(name, ".json") {
 					continue
 				}
 				if strings.HasPrefix(name, "banned_") {
@@ -187,6 +205,9 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 
 	// Step 6: Save log
 	m.saveLog(rotLog)
+
+	log.Printf("[rotation] === done === remaining=%d banned=%d replaced=%d results=%d",
+		remaining, rotLog.Banned, rotLog.Replaced, len(rotLog.Results))
 
 	return rotLog, nil
 }
@@ -266,7 +287,7 @@ func (m *Manager) GetStatus() []map[string]string {
 	var files []map[string]string
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "codex_") || !strings.HasSuffix(name, ".json") {
+		if entry.IsDir() || !strings.HasPrefix(name, "codex") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
 		files = append(files, map[string]string{

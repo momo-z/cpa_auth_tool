@@ -56,7 +56,7 @@ cpa_auth_tool/
 > **性能原则**：所有文件逐个遍历处理，不批量加载到内存。每处理完一个文件后再读取下一个。
 
 1. **创建临时目录** `auth_dir/.tmp_rotation/`
-2. **获取文件名列表**：仅读取 `auth_dir` 中 `codex_*.json` 的文件名列表（`os.ReadDir`，不读内容）
+2. **获取文件名列表**：仅读取 `auth_dir` 中 `codex*.json` 的文件名列表（`os.ReadDir`，不读内容）
 3. **逐个遍历处理**（每次只读取一个文件内容）：
    - 读取当前文件 JSON → 提取 `access_token` 和 `account_id`
    - 调用代理 API 检查配额
@@ -68,7 +68,7 @@ cpa_auth_tool/
    - 继续下一个文件
 4. **补充阶段**：
    - 计算缺口 = `target_auth_count - 当前剩余数`
-   - 若缺口 > 0：获取 `backup_dir` 中 `codex_*.json` 文件名列表（跳过 `banned_*`）
+   - 若缺口 > 0：获取 `backup_dir` 中 `codex*.json` 文件名列表（跳过 `banned_*`）
    - **逐个遍历**备用文件：读取 → 检查配额 → 若 `used_percent < threshold` 则移入 `auth_dir`
    - 补够数量后**立即停止遍历**，不继续检查剩余备用文件
 5. **清理**：将临时目录中的文件逐个移至 `backup_dir`，删除临时目录
