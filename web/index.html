@@ -72,10 +72,12 @@ th { background: #f8f9fa; color: #666; font-weight: 600; }
   <h2>Configuration</h2>
   <div class="form-row"><label>Auth Directory</label><input id="cfg-auth_dir"></div>
   <div class="form-row"><label>Backup Directory</label><input id="cfg-backup_dir"></div>
+  <div class="form-row"><label>Invalid Directory</label><input id="cfg-invalid_dir"></div>
   <div class="form-row"><label>Proxy URL</label><input id="cfg-proxy_url"></div>
   <div class="form-row"><label>Proxy Token</label><input id="cfg-proxy_token" type="password"></div>
   <div class="form-row"><label>Threshold (>N% rotate)</label><input id="cfg-used_percent_threshold" type="number" min="0" max="100"></div>
   <div class="form-row"><label>Target Auth Count</label><input id="cfg-target_auth_count" type="number" min="1"></div>
+  <div class="form-row"><label>Check Workers</label><input id="cfg-check_workers" type="number" min="1"></div>
   <div class="form-row"><label>Cron Schedule</label><input id="cfg-schedule_cron" placeholder="0 * * * *"></div>
   <div class="form-row"><label>Schedule Enabled</label><input id="cfg-schedule_enabled" type="checkbox"></div>
   <div class="form-row"><label>Port</label><input id="cfg-port" type="number"></div>
@@ -115,10 +117,12 @@ async function loadConfig() {
     const cfg = await r.json();
     document.getElementById('cfg-auth_dir').value = cfg.auth_dir;
     document.getElementById('cfg-backup_dir').value = cfg.backup_dir;
+    document.getElementById('cfg-invalid_dir').value = cfg.invalid_dir;
     document.getElementById('cfg-proxy_url').value = cfg.proxy_url;
     document.getElementById('cfg-proxy_token').value = cfg.proxy_token;
     document.getElementById('cfg-used_percent_threshold').value = cfg.used_percent_threshold;
     document.getElementById('cfg-target_auth_count').value = cfg.target_auth_count;
+    document.getElementById('cfg-check_workers').value = cfg.check_workers;
     document.getElementById('cfg-schedule_cron').value = cfg.schedule_cron;
     document.getElementById('cfg-schedule_enabled').checked = cfg.schedule_enabled;
     document.getElementById('cfg-port').value = cfg.port;
@@ -129,10 +133,12 @@ async function saveConfig() {
   const cfg = {
     auth_dir: document.getElementById('cfg-auth_dir').value,
     backup_dir: document.getElementById('cfg-backup_dir').value,
+    invalid_dir: document.getElementById('cfg-invalid_dir').value,
     proxy_url: document.getElementById('cfg-proxy_url').value,
     proxy_token: document.getElementById('cfg-proxy_token').value,
     used_percent_threshold: parseInt(document.getElementById('cfg-used_percent_threshold').value),
     target_auth_count: parseInt(document.getElementById('cfg-target_auth_count').value),
+    check_workers: parseInt(document.getElementById('cfg-check_workers').value),
     schedule_cron: document.getElementById('cfg-schedule_cron').value,
     schedule_enabled: document.getElementById('cfg-schedule_enabled').checked,
     port: parseInt(document.getElementById('cfg-port').value)

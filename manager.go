@@ -65,8 +65,8 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 	checker := NewChecker(cfg.ProxyURL, cfg.ProxyToken)
 	now := time.Now().Unix()
 
-	log.Printf("[rotation] === start (%s) === auth_dir=%s backup_dir=%s threshold=%d target=%d",
-		trigger, cfg.AuthDir, cfg.BackupDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount)
+	log.Printf("[rotation] === start (%s) === auth_dir=%s backup_dir=%s invalid_dir=%s threshold=%d target=%d workers=%d",
+		trigger, cfg.AuthDir, cfg.BackupDir, cfg.InvalidDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount, cfg.CheckWorkers)
 
 	rotLog := &RotationLog{
 		Timestamp: time.Now().Format(time.RFC3339),
@@ -78,6 +78,9 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 	}
 	if err := os.MkdirAll(cfg.BackupDir, 0750); err != nil {
 		return nil, fmt.Errorf("create backup dir: %w", err)
+	}
+	if err := os.MkdirAll(cfg.InvalidDir, 0750); err != nil {
+		return nil, fmt.Errorf("create invalid dir: %w", err)
 	}
 
 	tmpDir := filepath.Join(cfg.AuthDir, ".tmp_rotation")
@@ -101,7 +104,24 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 	}
 	log.Printf("[rotation] found %d codex*.json files in auth_dir (total entries: %d)", codexCount, len(entries))
 
-	// Step 3: Process files one by one
+	type checkTask struct {
+		name          string
+		filePath      string
+		cachedResetAt int64
+		skipCheck     bool
+		result        CheckResult
+	}
+	type checkJob struct {
+		index    int
+		filePath string
+	}
+	type checkResult struct {
+		index  int
+		result CheckResult
+	}
+
+	var tasks []checkTask
+	var checkIndexes []int
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasPrefix(name, "codex") || !strings.HasSuffix(name, ".json") {
@@ -109,13 +129,32 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 		}
 
 		filePath := filepath.Join(cfg.AuthDir, name)
+		cachedResetAt := parseResetAt(name)
+		task := checkTask{
+			name:          name,
+			filePath:      filePath,
+			cachedResetAt: cachedResetAt,
+			skipCheck:     cachedResetAt > 0 && now < cachedResetAt,
+		}
+		tasks = append(tasks, task)
+		if !task.skipCheck {
+			checkIndexes = append(checkIndexes, len(tasks)-1)
+		}
+	}
+
+	for _, idx := range checkIndexes {
+		tasks[idx].result = checker.CheckFile(tasks[idx].filePath)
+	}
+
+	// Step 3: Apply actions in original file order
+	for _, task := range tasks {
+		name := task.name
+		filePath := task.filePath
 		fr := FileResult{Filename: name}
 
-		// Check filename for _resetAt cache: if reset time is in the future, skip API call
-		cachedResetAt := parseResetAt(name)
-		if cachedResetAt > 0 && now < cachedResetAt {
+		if task.skipCheck {
 			log.Printf("[rotation] skipped %s (cached reset_at %s, %ds remaining)",
-				name, time.Unix(cachedResetAt, 0).Format(time.RFC3339), cachedResetAt-now)
+				name, time.Unix(task.cachedResetAt, 0).Format(time.RFC3339), task.cachedResetAt-now)
 			dst := filepath.Join(tmpDir, name)
 			if err := moveFile(filePath, dst); err != nil {
 				log.Printf("[rotation] failed to move skipped %s to temp: %v", name, err)
@@ -128,8 +167,7 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 			continue
 		}
 
-		// Call API
-		result := checker.CheckFile(filePath)
+		result := task.result
 		fr.UsedPercent = result.UsedPercent
 		fr.StatusCode = result.StatusCode
 
@@ -138,10 +176,10 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 			fr.Action = "error"
 			remaining++
 		} else if result.StatusCode == 401 || result.StatusCode == 403 || result.StatusCode == 423 {
-			// Banned: strip resetAt suffix, add banned_ prefix, move to backup
+			// Banned: strip resetAt suffix, add banned_ prefix, move to invalid_dir
 			cleanName := stripResetAt(name)
 			bannedName := "banned_" + cleanName
-			dst := uniquePath(filepath.Join(cfg.BackupDir, bannedName))
+			dst := uniquePath(filepath.Join(cfg.InvalidDir, bannedName))
 			if err := moveFile(filePath, dst); err != nil {
 				log.Printf("[rotation] failed to move banned file %s: %v", name, err)
 				fr.Action = "error"
@@ -196,11 +234,15 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 		if err != nil {
 			log.Printf("[rotation] failed to read backup dir: %v", err)
 		} else {
-			added := 0
+			type backupTask struct {
+				name          string
+				filePath      string
+				cachedResetAt int64
+				result        CheckResult
+			}
+
+			var backupTasks []backupTask
 			for _, entry := range backupEntries {
-				if added >= deficit {
-					break
-				}
 				name := entry.Name()
 				if entry.IsDir() || !strings.HasPrefix(name, "codex") || !strings.HasSuffix(name, ".json") {
 					continue
@@ -208,18 +250,68 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 				if strings.HasPrefix(name, "banned_") {
 					continue
 				}
+				backupTasks = append(backupTasks, backupTask{
+					name:          name,
+					filePath:      filepath.Join(cfg.BackupDir, name),
+					cachedResetAt: parseResetAt(name),
+				})
+			}
 
-				// Skip files still in cooldown
-				cachedResetAt := parseResetAt(name)
-				if cachedResetAt > 0 && now < cachedResetAt {
+			checkCount := 0
+			if len(backupTasks) > 0 {
+				workerCount := cfg.CheckWorkers
+				if workerCount < 1 {
+					workerCount = 1
+				}
+				if workerCount > len(backupTasks) {
+					workerCount = len(backupTasks)
+				}
+
+				jobs := make(chan checkJob)
+				results := make(chan checkResult, len(backupTasks))
+				var wg sync.WaitGroup
+				for i := 0; i < workerCount; i++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						for job := range jobs {
+							res := checker.CheckFile(job.filePath)
+							results <- checkResult{index: job.index, result: res}
+						}
+					}()
+				}
+
+				for i, task := range backupTasks {
+					if task.cachedResetAt > 0 && now < task.cachedResetAt {
+						continue
+					}
+					jobs <- checkJob{index: i, filePath: task.filePath}
+					checkCount++
+				}
+				close(jobs)
+
+				for i := 0; i < checkCount; i++ {
+					res := <-results
+					backupTasks[res.index].result = res.result
+				}
+				wg.Wait()
+			}
+
+			added := 0
+			for _, task := range backupTasks {
+				if added >= deficit {
+					break
+				}
+				name := task.name
+				filePath := task.filePath
+
+				if task.cachedResetAt > 0 && now < task.cachedResetAt {
 					log.Printf("[rotation] backup %s still cooling down (reset_at %s)", name,
-						time.Unix(cachedResetAt, 0).Format(time.RFC3339))
+						time.Unix(task.cachedResetAt, 0).Format(time.RFC3339))
 					continue
 				}
 
-				filePath := filepath.Join(cfg.BackupDir, name)
-				result := checker.CheckFile(filePath)
-
+				result := task.result
 				if result.Err != nil {
 					log.Printf("[rotation] error checking backup %s: %v", name, result.Err)
 					continue
@@ -227,7 +319,7 @@ func (m *Manager) RunRotation(trigger string) (*RotationLog, error) {
 				if result.StatusCode == 401 || result.StatusCode == 403 || result.StatusCode == 423 {
 					cleanName := stripResetAt(name)
 					bannedName := "banned_" + cleanName
-					dst := uniquePath(filepath.Join(cfg.BackupDir, bannedName))
+					dst := uniquePath(filepath.Join(cfg.InvalidDir, bannedName))
 					if err := moveFile(filePath, dst); err != nil {
 						log.Printf("[rotation] failed to ban backup %s: %v", name, err)
 					}

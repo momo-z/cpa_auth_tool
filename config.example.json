@@ -1,10 +1,12 @@
 {
   "auth_dir": "/data/auth",
   "backup_dir": "/data/backup",
+  "invalid_dir": "/data/invalid",
   "proxy_url": "http://192.168.50.2:8317/v0/management/api-call",
   "proxy_token": "YOUR_PROXY_TOKEN",
   "used_percent_threshold": 70,
   "target_auth_count": 5,
+  "check_workers": 4,
   "schedule_cron": "0 * * * *",
   "schedule_enabled": true,
   "port": 8080

@@ -25,10 +25,12 @@ func NewHandler(cfgMgr *ConfigManager, manager *Manager, scheduler *Scheduler) *
 type ConfigResponse struct {
 	AuthDir              string `json:"auth_dir"`
 	BackupDir            string `json:"backup_dir"`
+	InvalidDir           string `json:"invalid_dir"`
 	ProxyURL             string `json:"proxy_url"`
 	ProxyToken           string `json:"proxy_token"`
 	UsedPercentThreshold int    `json:"used_percent_threshold"`
 	TargetAuthCount      int    `json:"target_auth_count"`
+	CheckWorkers         int    `json:"check_workers"`
 	ScheduleCron         string `json:"schedule_cron"`
 	ScheduleEnabled      bool   `json:"schedule_enabled"`
 	Port                 int    `json:"port"`
@@ -46,10 +48,12 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	resp := ConfigResponse{
 		AuthDir:              cfg.AuthDir,
 		BackupDir:            cfg.BackupDir,
+		InvalidDir:           cfg.InvalidDir,
 		ProxyURL:             cfg.ProxyURL,
 		ProxyToken:           maskToken(cfg.ProxyToken),
 		UsedPercentThreshold: cfg.UsedPercentThreshold,
 		TargetAuthCount:      cfg.TargetAuthCount,
+		CheckWorkers:         cfg.CheckWorkers,
 		ScheduleCron:         cfg.ScheduleCron,
 		ScheduleEnabled:      cfg.ScheduleEnabled,
 		Port:                 cfg.Port,
@@ -64,11 +68,17 @@ func validateConfig(cfg Config) error {
 	if cfg.BackupDir == "" {
 		return fmt.Errorf("backup_dir is required")
 	}
+	if cfg.InvalidDir == "" {
+		return fmt.Errorf("invalid_dir is required")
+	}
 	if cfg.UsedPercentThreshold < 0 || cfg.UsedPercentThreshold > 100 {
 		return fmt.Errorf("used_percent_threshold must be 0-100")
 	}
 	if cfg.TargetAuthCount < 1 {
 		return fmt.Errorf("target_auth_count must be >= 1")
+	}
+	if cfg.CheckWorkers < 1 {
+		return fmt.Errorf("check_workers must be >= 1")
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return fmt.Errorf("port must be 1-65535")

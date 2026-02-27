@@ -36,8 +36,8 @@ func main() {
 		log.Fatalf("failed to load config from %s: %v", configPath, err)
 	}
 	cfg := cfgMgr.Get()
-	log.Printf("config loaded: auth_dir=%s backup_dir=%s threshold=%d target=%d",
-		cfg.AuthDir, cfg.BackupDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount)
+	log.Printf("config loaded: auth_dir=%s backup_dir=%s invalid_dir=%s threshold=%d target=%d workers=%d",
+		cfg.AuthDir, cfg.BackupDir, cfg.InvalidDir, cfg.UsedPercentThreshold, cfg.TargetAuthCount, cfg.CheckWorkers)
 
 	// Create manager and scheduler
 	manager := NewManager(cfgMgr, logDir)

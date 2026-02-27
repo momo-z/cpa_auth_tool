@@ -10,10 +10,12 @@ import (
 type Config struct {
 	AuthDir              string `json:"auth_dir"`
 	BackupDir            string `json:"backup_dir"`
+	InvalidDir           string `json:"invalid_dir"`
 	ProxyURL             string `json:"proxy_url"`
 	ProxyToken           string `json:"proxy_token"`
 	UsedPercentThreshold int    `json:"used_percent_threshold"`
 	TargetAuthCount      int    `json:"target_auth_count"`
+	CheckWorkers         int    `json:"check_workers"`
 	ScheduleCron         string `json:"schedule_cron"`
 	ScheduleEnabled      bool   `json:"schedule_enabled"`
 	Port                 int    `json:"port"`
